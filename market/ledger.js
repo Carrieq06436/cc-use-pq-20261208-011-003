@@ -2,7 +2,7 @@ import {readFile, mkdir, open, rename, rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {dirname, resolve} from 'node:path';
 import {cleanPurchase,demand} from './contract.js';
-import {fingerprint,pricePickup} from './allocation.js';
+import {fingerprint,priceOrder} from './allocation.js';
 
 async function saveAtomic(filename, value) {
   const temporary = filename+'.'+randomUUID();
@@ -35,12 +35,12 @@ function replay(catalog, records) {
   let counter = 0;
   for (const record of records) {
     const request = cleanPurchase(record.request);
-    const quote = pricePickup(catalog,inventory,request.pickup);
+    const quote = priceOrder(catalog,inventory,request.purchase);
     demand(record.receipt.number === 'order-'+(++counter) && !orders.has(request.requestId) &&
       quote.proof === request.proof && quote.ready &&
       fingerprint(receiptFor(record.receipt.number,request,quote)) === fingerprint(record.receipt),
       500,'ARCHIVE_INTEGRITY','承诺存档不能按相同业务规则重放');
-    for (const row of quote.lines) units(row,inventory,catalog);
+    for (const stop of quote.stops) for (const row of stop.lines) units(row,inventory,catalog);
     orders.set(request.requestId,record);
   }
   return {inventory,orders};
@@ -48,9 +48,13 @@ function replay(catalog, records) {
 
 function receiptFor(number, request, quote) {
   return {
-    number, requestId:request.requestId, destination:quote.destination, day:request.pickup.day,
-    proof:quote.proof, lines:quote.lines.map(({available,...row}) => row),
-    freight:quote.freight, consignments:quote.consignments, subtotal:quote.subtotal, total:quote.total,
+    number, requestId:request.requestId, proof:quote.proof,
+    stops:quote.stops.map(stop => ({
+      destination:stop.destination, label:stop.label, day:stop.day,
+      lines:stop.lines.map(({available,...row}) => row),
+      consignments:stop.consignments, subtotal:stop.subtotal, freight:stop.freight, total:stop.total,
+    })),
+    subtotal:quote.subtotal, freight:quote.freight, total:quote.total,
   };
 }
 
@@ -62,7 +66,7 @@ export async function openLedger(catalog,{file, persist} = {}) {
     await mkdir(dirname(filename),{recursive:true});
     try {
       const document = JSON.parse(await readFile(filename,'utf8'));
-      demand(document.schema === 1 && document.foundation === foundation && Array.isArray(document.entries) &&
+      demand(document.schema === 2 && document.foundation === foundation && Array.isArray(document.entries) &&
         document.entries.length <= 1000 && fingerprint(document.entries) === document.digest,
         500,'ARCHIVE_INTEGRITY','承诺存档的目录或摘要不匹配');
       entries = document.entries;
@@ -89,7 +93,7 @@ export async function openLedger(catalog,{file, persist} = {}) {
         return {...structuredClone(claimed.receipt),repeated:true};
       }
       demand(entries.length < 1000,507,'FULL_LEDGER','承诺存档容量已满');
-      const quote = pricePickup(catalog,inventory,request.pickup);
+      const quote = priceOrder(catalog,inventory,request.purchase);
       demand(quote.ready && request.proof === quote.proof,
         409,'QUOTE_CHANGED','库存或批次已经变化，请检查新的报价',quote);
       const number = 'order-'+(entries.length+1);
@@ -97,9 +101,9 @@ export async function openLedger(catalog,{file, persist} = {}) {
       const record = {request,receipt};
       const next = [...entries,record];
       const nextInventory = new Map(inventory);
-      for (const row of quote.lines) units(row,nextInventory,catalog);
+      for (const stop of quote.stops) for (const row of stop.lines) units(row,nextInventory,catalog);
       try {
-        const document = {schema:1,foundation,entries:next,digest:fingerprint(next)};
+        const document = {schema:2,foundation,entries:next,digest:fingerprint(next)};
         if (persist) await persist(document);
         else if (filename) await saveAtomic(filename,document);
       } catch (error) {
@@ -117,7 +121,7 @@ export async function openLedger(catalog,{file, persist} = {}) {
   return {
     confirm,lookup,
     price(input) {
-      return pricePickup(catalog,inventory,input);
+      return priceOrder(catalog,inventory,input);
     },
     inspect(sku) {
       const {name,unit,description,life,min,sku:key,band} = catalog.get(sku);

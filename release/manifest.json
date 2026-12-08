@@ -1,0 +1,62 @@
+{
+  "entry": "storefront-99cc5ae6.js",
+  "style": "store-2301c68a5160ad1d.css",
+  "id": "4667ea816fced227cd0bb2e3f80dabb35f8c0df74dce4e1aa97ea1dcc534c454",
+  "mode": "split",
+  "assets": {
+    "store-2301c68a5160ad1d.css": {
+      "bytes": 3070,
+      "gzip": 1298,
+      "brotli": 1067,
+      "type": "text/css; charset=utf-8"
+    },
+    "storefront-99cc5ae6.js": {
+      "bytes": 7963,
+      "gzip": 3026,
+      "brotli": 2518,
+      "type": "text/javascript; charset=utf-8",
+      "imports": [],
+      "dynamic": [
+        "batches-539b774b.js",
+        "purchase-cb9eda0f.js"
+      ],
+      "feature": [
+        "cart.js",
+        "client.js",
+        "contract.js",
+        "storefront.js"
+      ]
+    },
+    "batches-539b774b.js": {
+      "bytes": 1440,
+      "gzip": 792,
+      "brotli": 633,
+      "type": "text/javascript; charset=utf-8",
+      "imports": [
+        "storefront-99cc5ae6.js"
+      ],
+      "dynamic": [],
+      "feature": [
+        "batches.js"
+      ]
+    },
+    "purchase-cb9eda0f.js": {
+      "bytes": 12802,
+      "gzip": 4125,
+      "brotli": 3410,
+      "type": "text/javascript; charset=utf-8",
+      "imports": [
+        "storefront-99cc5ae6.js"
+      ],
+      "dynamic": [],
+      "feature": [
+        "purchase.js"
+      ]
+    }
+  },
+  "initial": [
+    "storefront-99cc5ae6.js"
+  ],
+  "initialGzip": 3026,
+  "featureGzip": 7943
+}

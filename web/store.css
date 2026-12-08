@@ -57,7 +57,11 @@ article, #panel { border: 1px solid var(--edge); border-radius: 10px; background
   z-index: 1;
 }
 #close-panel { float: right; margin: 0 0 5px 8px; }
-#quote, #confirm, #recover { margin: 8px 7px 8px 0; }
+#quote, #confirm, #recover, #add-stop { margin: 8px 7px 8px 0; }
+.stop { border-top: 2px solid var(--edge); margin-top: 12px; padding-top: 6px; }
+.stop h3 { font-size: 1.05rem; }
+[data-stop-ready="false"] { border-left: 4px solid #a33; padding-left: 10px; }
+[data-stop-result], [data-receipt-stop] { margin-bottom: 14px; }
 #quote-result, #receipt { margin: 14px 0; }
 #receipt { border-left: 4px solid var(--green); padding-left: 12px; }
 table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: .89rem; }

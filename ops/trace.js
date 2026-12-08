@@ -9,8 +9,12 @@ export function observePage() {
 }
 
 export function collectPage() {
+  const marks = {};
+  // Repeated interactions re-use cached modules; the first occurrence of each
+  // mark is the one that still carries its cold-load resource evidence.
+  for (const entry of performance.getEntriesByType('mark')) marks[entry.name] ??= entry.startTime;
   return {
-    marks:Object.fromEntries(performance.getEntriesByType('mark').map(entry => [entry.name,entry.startTime])),
+    marks,
     assets:performance.getEntriesByType('resource').map(entry => ({
       path:new URL(entry.name).pathname,start:entry.startTime,duration:entry.duration,
       network:entry.transferSize, encoded:entry.encodedBodySize, decoded:entry.decodedBodySize,

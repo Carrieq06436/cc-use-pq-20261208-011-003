@@ -55,29 +55,48 @@ test('查询与批次详情分别访问，量测端收到真实 MIME 和缓存�
 
 test('义务承诺通过网络提交；状态、批次和可下载清单一致',async t => {
   const {server} = await project(t);
-  const pickup = {destination:'hangzhou',day:2,lines:[{sku:'corn',quantity:6},{sku:'potato',quantity:1}]};
-  const preview = await post(server,'/api/quote',pickup);
+  const purchase = {stops:[
+    {destination:'hangzhou',day:2,lines:[{sku:'corn',quantity:6},{sku:'potato',quantity:1}]},
+    {destination:'expo',day:1,lines:[{sku:'corn',quantity:2}]},
+  ]};
+  const preview = await post(server,'/api/quote',purchase);
   assert.equal(preview.status,200);
   const quote = await preview.json();
   assert.ok(quote.ready);
-  const command = {requestId:'network-receipt',pickup,proof:quote.proof};
+  assert.equal(quote.stops.length,2);
+  const command = {requestId:'network-receipt',purchase,proof:quote.proof};
   const applied = await post(server,'/api/orders',command);
   assert.equal(applied.status,201);
   const receipt = await applied.json();
   assert.equal(receipt.number,'order-1');
   assert.equal(receipt.total,quote.total);
-  assert.equal(receipt.lines[0].lots[0].id,'corn-late');
+  assert.equal(receipt.stops[0].lines[0].lots[0].id,'corn-late');
+  assert.equal(receipt.stops[1].lines[0].lots[0].id,'corn-early');
   const second = await post(server,'/api/orders',command);
   assert.equal(second.status,200);
   assert.equal((await second.json()).repeated,true);
   const lookup = await fetch(server.url+'/api/order/'+command.requestId);
-  assert.deepEqual((await lookup.json()).lines,receipt.lines);
+  assert.deepEqual((await lookup.json()).stops,receipt.stops);
   const packing = await fetch(server.url+'/api/packing/'+command.requestId);
   assert.equal(packing.headers.get('content-disposition'),'attachment; filename="order-1.csv"');
   const packageFile = await packing.text();
   assert.match(packageFile,/corn-late/);
   assert.match(packageFile,/potato-new/);
-  assert.doesNotMatch(packageFile,/corn-early/);
+  assert.match(packageFile,/杭州城区/);
+  assert.match(packageFile,/展馆自提/);
+  const firstStop = await fetch(server.url+'/api/packing/'+command.requestId+'/1');
+  assert.equal(firstStop.headers.get('content-disposition'),'attachment; filename="order-1-stop-1.csv"');
+  const firstSheet = await firstStop.text();
+  assert.match(firstSheet,/杭州城区/);
+  assert.match(firstSheet,/potato-new/);
+  assert.doesNotMatch(firstSheet,/展馆自提/);
+  const secondStop = await fetch(server.url+'/api/packing/'+command.requestId+'/2');
+  const secondSheet = await secondStop.text();
+  assert.match(secondSheet,/展馆自提/);
+  assert.match(secondSheet,/corn-early/);
+  assert.doesNotMatch(secondSheet,/corn-late/);
+  assert.doesNotMatch(secondSheet,/potato-new/);
+  assert.equal((await fetch(server.url+'/api/packing/'+command.requestId+'/3')).status,404);
   assert.equal((await fetch(server.url+'/api/packing/missing')).status,404);
 });
 
@@ -97,10 +116,15 @@ test('网络输入错误仍有可区分状态，失败请求无需改变账本',
     assert.equal((await result.json()).code,sample.code);
   }
   const badDestination = await post(server,'/api/quote',{
-    destination:'unknown-place',day:2,lines:[{sku:'corn',quantity:2}],
+    stops:[{destination:'unknown-place',day:2,lines:[{sku:'corn',quantity:2}]}],
   });
   assert.equal(badDestination.status,422);
   assert.equal((await badDestination.json()).code,'UNKNOWN_DESTINATION');
+  const tooManyStops = await post(server,'/api/quote',{
+    stops:[1,2,3,4].map(() => ({destination:'expo',day:1,lines:[{sku:'corn',quantity:2}]})),
+  });
+  assert.equal(tooManyStops.status,400);
+  assert.equal((await tooManyStops.json()).code,'INVALID_INPUT');
   assert.equal((await fetch(server.url+'/api/delivery',{method:'PUT'})).status,405);
   assert.deepEqual(server.ledger.state(),{orders:0});
 });

@@ -32,10 +32,13 @@ export async function measure(root) {
   }
   for (const profile of profiles) {
     const metrics = profile.metrics;
+    const editing = profile.phases.find(phase => phase.label === 'cart');
     console.log([profile.mode,profile.workload,'Chromium '+profile.browser,profile.cards+' 件',
       '可查目录 '+metrics.firstViewMs.toFixed(1)+' ms',
       '首屏 '+metrics.firstViewBytes+' B',
-      '竞争确认 '+profile.commitMs.toFixed(1)+' ms',
+      '编辑资源 '+editing.transferred+' B',
+      '插单后整单重核 '+profile.commitMs.toFixed(1)+' ms',
+      '提交到解释 '+profile.reviewMs.toFixed(1)+' ms',
       '主线程阻塞 '+metrics.blocking.toFixed(1)+' ms',
     ].join(' · '));
   }

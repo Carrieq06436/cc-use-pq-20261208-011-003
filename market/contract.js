@@ -31,17 +31,17 @@ export function exactKeys(value, fields, name) {
   return value;
 }
 
-export function cleanPickup(input) {
-  exactKeys(input, ['destination','day','lines'], '询价');
+export function cleanStop(input) {
+  exactKeys(input, ['destination','day','lines'], '收货点');
   const destination = identity(input.destination, '配送地');
-  const day = integer(input.day, 0, 6, '配送日');
+  const day = integer(input.day, 0, 6, '到货日');
   demand(Array.isArray(input.lines) && input.lines.length >= 1 && input.lines.length <= 12,
-    400, 'INVALID_INPUT', '需选择一至十二种商品');
+    400, 'INVALID_INPUT', '每个收货点需选择一至十二种商品');
   const seen = new Set();
   const lines = input.lines.map(line => {
     exactKeys(line, ['sku','quantity'], '商品');
     const sku = identity(line.sku, '商品编号');
-    demand(!seen.has(sku), 400, 'INVALID_INPUT', '一个商品只能出现一次');
+    demand(!seen.has(sku), 400, 'INVALID_INPUT', '一个商品在同一收货点只能出现一次');
     seen.add(sku);
     return {sku, quantity:integer(line.quantity, 1, 300, '数量')};
   });
@@ -49,12 +49,19 @@ export function cleanPickup(input) {
   return {destination, day, lines};
 }
 
+export function cleanStops(input) {
+  exactKeys(input, ['stops'], '询价');
+  demand(Array.isArray(input.stops) && input.stops.length >= 1 && input.stops.length <= 3,
+    400, 'INVALID_INPUT', '需选择一至三个收货点');
+  return {stops: input.stops.map(cleanStop)};
+}
+
 export function cleanPurchase(input) {
-  exactKeys(input,['requestId','proof','pickup'],'确认');
+  exactKeys(input,['requestId','proof','purchase'],'确认');
   const requestId = identity(input.requestId,'确认编号');
   demand(typeof input.proof === 'string' && /^[0-9a-f]{64}$/.test(input.proof),
     400,'INVALID_INPUT','报价指纹无效');
-  return {requestId,proof:input.proof,pickup:cleanPickup(input.pickup)};
+  return {requestId,proof:input.proof,purchase:cleanStops(input.purchase)};
 }
 
 export const catalogueGroups = Object.freeze([

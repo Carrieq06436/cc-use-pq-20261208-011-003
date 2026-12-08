@@ -11,6 +11,7 @@ import {shell} from '../web/shell.js';
 
 function send(response,status,type,body,headers={}) {
   const bytes = Buffer.from(body);
+  response.sentBytes = bytes.length;
   response.writeHead(status,{
     'Content-Type':type,'Content-Length':bytes.length,'X-Content-Type-Options':'nosniff',
     'Cache-Control':'no-store',...headers,
@@ -97,10 +98,19 @@ export async function startMarket(directory,{port=0, extra=0, archive, persist} 
     } else if (url.pathname.startsWith('/api/order/')) {
       json(response,200,ledger.lookup(identity(url.pathname.slice(11),'确认编号')));
     } else if (url.pathname.startsWith('/api/packing/')) {
-      const id = identity(url.pathname.slice('/api/packing/'.length),'确认编号');
+      const parts = url.pathname.slice('/api/packing/'.length).split('/');
+      const id = identity(parts[0],'确认编号');
       const receipt = ledger.lookup(id);
-      send(response,200,'text/csv; charset=utf-8',dispatchSheet(receipt),{
-        'Content-Disposition':'attachment; filename="'+receipt.number+'.csv"',
+      let stopIndex = null;
+      if (parts.length > 1) {
+        demand(parts.length === 2 && /^[1-9][0-9]*$/.test(parts[1]) &&
+          Number(parts[1]) <= receipt.stops.length,
+          404,'NOT_FOUND','找不到此收货点的供货清单');
+        stopIndex = Number(parts[1])-1;
+      }
+      const suffix = stopIndex === null ? '' : '-stop-'+(stopIndex+1);
+      send(response,200,'text/csv; charset=utf-8',dispatchSheet(receipt,stopIndex),{
+        'Content-Disposition':'attachment; filename="'+receipt.number+suffix+'.csv"',
       });
     } else if (url.pathname === '/favicon.ico') {
       response.writeHead(204);
@@ -114,7 +124,7 @@ export async function startMarket(directory,{port=0, extra=0, archive, persist} 
     const url = new URL(request.url,'http://127.0.0.1');
     response.once('finish',() => {
       requests.push({method:request.method,path:url.pathname,status:response.statusCode,
-        bytes:Number(response.getHeader('Content-Length') ?? 0)});
+        bytes:response.sentBytes ?? 0});
     });
     try {
       if (request.method === 'GET') await get(request,response,url);

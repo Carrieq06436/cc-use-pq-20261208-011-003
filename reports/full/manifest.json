@@ -1,0 +1,35 @@
+{
+  "entry": "storefront-a1523cf8.js",
+  "style": "store-2301c68a5160ad1d.css",
+  "id": "83f121eda38f8adec523539d9e72cfc3512e00ad9233b8464898f52dd2f33c90",
+  "mode": "full",
+  "assets": {
+    "store-2301c68a5160ad1d.css": {
+      "bytes": 3070,
+      "gzip": 1298,
+      "brotli": 1067,
+      "type": "text/css; charset=utf-8"
+    },
+    "storefront-a1523cf8.js": {
+      "bytes": 22000,
+      "gzip": 6886,
+      "brotli": 5772,
+      "type": "text/javascript; charset=utf-8",
+      "imports": [],
+      "dynamic": [],
+      "feature": [
+        "batches.js",
+        "cart.js",
+        "client.js",
+        "contract.js",
+        "purchase.js",
+        "storefront.js"
+      ]
+    }
+  },
+  "initial": [
+    "storefront-a1523cf8.js"
+  ],
+  "initialGzip": 6886,
+  "featureGzip": 6886
+}

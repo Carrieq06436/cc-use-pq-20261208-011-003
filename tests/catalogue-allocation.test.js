@@ -1,11 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {catalogueWithExtra,createCatalogue,featured,startingLots} from '../market/catalog.js';
-import {businessDay,cleanPickup,cleanPurchase,integer} from '../market/contract.js';
+import {businessDay,cleanStop,cleanStops,cleanPurchase,integer} from '../market/contract.js';
 import {endpoint,evaluateDelivery,options,summarizeDelivery} from '../market/delivery.js';
-import {pricePickup} from '../market/allocation.js';
+import {priceOrder} from '../market/allocation.js';
 
-const pickup = (lines, destination='expo', day=1) => ({lines,destination,day});
+const stops = (...list) => ({stops:list});
+const stop = (lines, destination='expo', day=1) => ({lines,destination,day});
 const line = (sku,quantity) => ({sku,quantity});
 
 test('目录先按分类与规范化关键词过滤，返回查品所需字段',() => {
@@ -54,23 +55,36 @@ test('产品构造和库存查询隔离调用者变更',() => {
   assert.throws(() => {catalog.get('oat').price = 5;},TypeError);
 });
 
-test('报价输入标准化顺序并拒绝重复商品和额外字段',() => {
-  const initial = pickup([line('potato',1),line('corn',3)]);
-  const value = cleanPickup(initial);
+test('收货点输入标准化顺序并拒绝重复商品和额外字段',() => {
+  const initial = stop([line('potato',1),line('corn',3)]);
+  const value = cleanStop(initial);
   assert.deepEqual(value.lines,[line('corn',3),line('potato',1)]);
   assert.equal(initial.lines[0].sku,'potato');
   const invalid = [
-    pickup([]),pickup([line('corn',0)]),pickup([line('corn',301)]),
-    pickup([line('Corn',3)]),pickup([line('corn',3),line('corn',4)]),
-    pickup([line('corn',3)],'expo',7),pickup([line('corn',3)],'expo',1.5),
-    pickup([line('corn','3')]),{...initial,total:0},null,
+    stop([]),stop([line('corn',0)]),stop([line('corn',301)]),
+    stop([line('Corn',3)]),stop([line('corn',3),line('corn',4)]),
+    stop([line('corn',3)],'expo',7),stop([line('corn',3)],'expo',1.5),
+    stop([line('corn','3')]),{...initial,total:0},null,
   ];
   for (const attempt of invalid) {
-    assert.throws(() => cleanPickup(attempt),{code:'INVALID_INPUT'});
+    assert.throws(() => cleanStop(attempt),{code:'INVALID_INPUT'});
   }
-  assert.throws(() => cleanPurchase({requestId:'ok',proof:'x',pickup:initial}),{code:'INVALID_INPUT'});
+  assert.throws(() => cleanPurchase({requestId:'ok',proof:'x',purchase:stops(initial)}),{code:'INVALID_INPUT'});
   assert.throws(() => integer(Infinity,1,3,'金额'),{code:'INVALID_INPUT'});
   assert.equal(businessDay(0),'11月15日');
+});
+
+test('采购单需一至三个收货点，同一商品可出现在不同收货点',() => {
+  const one = stop([line('corn',3)]);
+  assert.deepEqual(cleanStops(stops(one)).stops.length,1);
+  const pair = cleanStops(stops(one,stop([line('corn',4)],'hangzhou',3),stop([line('oat',2)],'datong',3)));
+  assert.equal(pair.stops.length,3);
+  assert.equal(pair.stops[1].lines[0].sku,'corn');
+  assert.throws(() => cleanStops({stops:[]}),{code:'INVALID_INPUT'});
+  assert.throws(() => cleanStops(stops(one,one,one,one)),{code:'INVALID_INPUT'});
+  assert.throws(() => cleanStops({stops:[one],total:0}),{code:'INVALID_INPUT'});
+  assert.throws(() => cleanStops(null),{code:'INVALID_INPUT'});
+  assert.throws(() => cleanStops(stops({...one,extra:1})),{code:'INVALID_INPUT'});
 });
 
 test('不同线路确定发货日、温层和禁运日',() => {
@@ -108,67 +122,121 @@ test('同温层合单计费，冷藏附加费用只收一次',() => {
 test('跨批按到期先后承诺，报价过程不扣库存',() => {
   const catalog = catalogueWithExtra(0);
   const inventory = catalog.inventory();
-  const request = pickup([line('corn',8),line('oat',7)]);
-  const quote = pricePickup(catalog,inventory,request);
+  const request = stops(stop([line('corn',8),line('oat',7)]));
+  const quote = priceOrder(catalog,inventory,request);
   assert.equal(quote.ready,true);
   assert.equal(quote.freight,0);
   assert.equal(quote.subtotal,8*2600+7*1950);
   assert.equal(quote.total,quote.subtotal);
-  assert.deepEqual(quote.lines[0].lots.map(({id,quantity}) => [id,quantity]),[
+  assert.deepEqual(quote.stops[0].lines[0].lots.map(({id,quantity}) => [id,quantity]),[
     ['corn-early',6],['corn-late',2],
   ]);
-  assert.deepEqual(quote.lines[1].lots.map(({id,quantity}) => [id,quantity]),[
+  assert.deepEqual(quote.stops[0].lines[1].lots.map(({id,quantity}) => [id,quantity]),[
     ['oat-early',5],['oat-late',2],
   ]);
   assert.equal(inventory.get('corn-early'),6);
   assert.equal(inventory.get('oat-late'),30);
 });
 
+test('同一批次跨收货点按顺序分配，合计不超过库存',() => {
+  const catalog = catalogueWithExtra(0);
+  const inventory = catalog.inventory();
+  const both = stops(
+    stop([line('corn',6)],'expo',1),
+    stop([line('corn',6)],'expo',1),
+  );
+  const quote = priceOrder(catalog,inventory,both);
+  assert.equal(quote.ready,true);
+  assert.deepEqual(quote.stops[0].lines[0].lots.map(lot => [lot.id,lot.quantity]),[['corn-early',6]]);
+  assert.deepEqual(quote.stops[1].lines[0].lots.map(lot => [lot.id,lot.quantity]),[['corn-late',6]]);
+  const promised = quote.stops.flatMap(item => item.lines[0].lots);
+  const perLot = new Map();
+  for (const lot of promised) perLot.set(lot.id,(perLot.get(lot.id) ?? 0)+lot.quantity);
+  assert.ok(perLot.get('corn-early') <= 6 && perLot.get('corn-late') <= 8);
+  const tooMuch = priceOrder(catalog,inventory,stops(
+    stop([line('corn',10)],'expo',1),
+    stop([line('corn',10)],'expo',1),
+  ));
+  assert.equal(tooMuch.ready,false);
+  assert.equal(tooMuch.proof,null);
+  assert.equal(tooMuch.stops[0].ready,true);
+  assert.equal(tooMuch.stops[1].lines[0].issue,'UNAVAILABLE');
+  assert.equal(tooMuch.stops[1].lines[0].available,4);
+  const failedFirst = priceOrder(catalog,inventory,stops(
+    stop([line('corn',20)],'expo',1),
+    stop([line('corn',14)],'expo',1),
+  ));
+  assert.equal(failedFirst.stops[0].lines[0].issue,'UNAVAILABLE');
+  assert.equal(failedFirst.stops[1].ready,true);
+  assert.deepEqual(failedFirst.stops[1].lines[0].lots.map(lot => [lot.id,lot.quantity]),
+    [['corn-early',6],['corn-late',8]]);
+});
+
+test('每个收货点分别核算运费、到货日与温层限制',() => {
+  const catalog = catalogueWithExtra(0);
+  const quote = priceOrder(catalog,catalog.inventory(),stops(
+    stop([line('corn',5)],'hangzhou',3),
+    stop([line('potato',2)],'datong',3),
+  ));
+  assert.equal(quote.ready,true);
+  const [hangzhou,datong] = quote.stops;
+  assert.equal(hangzhou.label,'杭州城区');
+  assert.deepEqual(hangzhou.consignments,[{band:'chilled',units:5,dispatch:2,arrival:3,charge:1200+85*5+850}]);
+  assert.equal(hangzhou.freight,2475);
+  assert.equal(datong.label,'大同集散点');
+  assert.deepEqual(datong.consignments,[{band:'ambient',units:2,dispatch:1,arrival:3,charge:2100+105*2}]);
+  assert.equal(quote.freight,2475+2310);
+  assert.equal(quote.total,quote.subtotal+quote.freight);
+  const cold = priceOrder(catalog,catalog.inventory(),stops(stop([line('corn',2)],'datong',3)));
+  assert.equal(cold.stops[0].lines[0].issue,'BAND_UNAVAILABLE');
+  assert.equal(cold.ready,false);
+});
+
 test('未到发货日、晚到影响保质期和库存耗尽各有证据',() => {
   const catalog = catalogueWithExtra(0);
   const inventory = catalog.inventory();
-  const tooEarly = pricePickup(catalog,inventory,pickup([line('corn',7)],'hangzhou',1));
+  const tooEarly = priceOrder(catalog,inventory,stops(stop([line('corn',7)],'hangzhou',1)));
   assert.equal(tooEarly.ready,false);
   assert.equal(tooEarly.proof,null);
-  assert.equal(tooEarly.lines[0].available,6);
-  assert.deepEqual(tooEarly.lines[0].excluded,{notReady:8,shelfLife:0,depleted:0});
-  const tooLate = pricePickup(catalog,inventory,pickup([line('corn',9)],'expo',2));
-  assert.equal(tooLate.lines[0].available,8);
-  assert.deepEqual(tooLate.lines[0].excluded,{notReady:0,shelfLife:6,depleted:0});
+  assert.equal(tooEarly.stops[0].lines[0].available,6);
+  assert.deepEqual(tooEarly.stops[0].lines[0].excluded,{notReady:8,shelfLife:0,depleted:0});
+  const tooLate = priceOrder(catalog,inventory,stops(stop([line('corn',9)],'expo',2)));
+  assert.equal(tooLate.stops[0].lines[0].available,8);
+  assert.deepEqual(tooLate.stops[0].lines[0].excluded,{notReady:0,shelfLife:6,depleted:0});
   inventory.set('corn-late',0);
-  const none = pricePickup(catalog,inventory,pickup([line('corn',2)],'expo',2));
-  assert.equal(none.lines[0].available,0);
-  assert.deepEqual(none.lines[0].excluded,{notReady:0,shelfLife:6,depleted:1});
+  const none = priceOrder(catalog,inventory,stops(stop([line('corn',2)],'expo',2)));
+  assert.equal(none.stops[0].lines[0].available,0);
+  assert.deepEqual(none.stops[0].lines[0].excluded,{notReady:0,shelfLife:6,depleted:1});
 });
 
 test('报价指纹只跟踪承诺，重排输入或变动无承诺余量不致失效',() => {
   const catalog = catalogueWithExtra(0);
   const inv = catalog.inventory();
-  const input = pickup([line('potato',1),line('corn',3)]);
-  const original = pricePickup(catalog,inv,input);
+  const input = stops(stop([line('potato',1),line('corn',3)]));
+  const original = priceOrder(catalog,inv,input);
   inv.set('corn-late',1);
-  const other = pricePickup(catalog,inv,pickup([...input.lines].reverse()));
-  assert.notEqual(original.lines[0].available,other.lines[0].available);
+  const other = priceOrder(catalog,inv,stops(stop([...input.stops[0].lines].reverse())));
+  assert.notEqual(original.stops[0].lines[0].available,other.stops[0].lines[0].available);
   assert.equal(original.proof,other.proof);
   inv.set('corn-early',2);
-  const changed = pricePickup(catalog,inv,input);
+  const changed = priceOrder(catalog,inv,input);
   assert.notEqual(original.proof,changed.proof);
   assert.equal(changed.ready,true);
-  assert.deepEqual(changed.lines[0].lots,[{id:'corn-early',quantity:2,expiry:4},
+  assert.deepEqual(changed.stops[0].lines[0].lots,[{id:'corn-early',quantity:2,expiry:4},
     {id:'corn-late',quantity:1,expiry:9}]);
 });
 
 test('多个错误同现，仍能展示合格行和按实际货物计算的运费',() => {
   const catalog = catalogueWithExtra(0);
-  const quote = pricePickup(catalog,catalog.inventory(),pickup([
+  const quote = priceOrder(catalog,catalog.inventory(),stops(stop([
     line('corn',2),line('potato',2),line('oat',1),
-  ],'datong',3));
+  ],'datong',3)));
   assert.equal(quote.ready,false);
   assert.equal(quote.proof,null);
-  assert.equal(quote.lines.find(row => row.sku === 'corn').issue,'BAND_UNAVAILABLE');
-  assert.equal(quote.lines.find(row => row.sku === 'oat').issue,'MINIMUM');
-  assert.equal(quote.lines.find(row => row.sku === 'potato').lots[0].id,'potato-new');
-  assert.equal(quote.consignments.length,1);
-  assert.equal(quote.consignments[0].units,2);
+  assert.equal(quote.stops[0].lines.find(row => row.sku === 'corn').issue,'BAND_UNAVAILABLE');
+  assert.equal(quote.stops[0].lines.find(row => row.sku === 'oat').issue,'MINIMUM');
+  assert.equal(quote.stops[0].lines.find(row => row.sku === 'potato').lots[0].id,'potato-new');
+  assert.equal(quote.stops[0].consignments.length,1);
+  assert.equal(quote.stops[0].consignments[0].units,2);
   assert.equal(quote.total,2*3400+2100+2*105);
 });
